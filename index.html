@@ -771,6 +771,24 @@ window.SUG_WALK_ROUTE_URL = "https://sug-private-engine.vercel.app/api/v1/walkin
         <div class="dailyOpsSection"><h3>今日やること</h3><div id="opsTodayTasks"><span class="muted">読み込み中...</span></div></div>
       </div>
     </div>
+    <div id="sugLiveAccessCard" class="card">
+      <div class="row" style="align-items:center">
+        <div><h2 style="margin-bottom:3px">LIVE ACCESS（HP訪問）</h2><div class="muted">公式HPの訪問状況と通知設定。管理タブを開いた時にだけ取得します。</div></div>
+        <button id="sugLiveAccessRefresh" class="secondary" type="button">更新</button>
+      </div>
+      <div id="sugLiveAccessStatus" class="muted" style="margin-top:8px">未取得（管理タブ表示時に取得）</div>
+      <div class="adminBoardGrid" style="margin-top:10px">
+        <div class="kpi"><span>閲覧中（推定・2分以内）</span><b id="sugLiveAccessActive">—</b></div>
+        <div class="kpi"><span>訪問者（24hセッション）</span><b id="sugLiveAccessSessions">—</b></div>
+        <div class="kpi"><span>イベント（24h）</span><b id="sugLiveAccessEvents">—</b></div>
+        <div class="kpi"><span>通知記録（24h）</span><b id="sugLiveAccessNotifications">—</b></div>
+      </div>
+      <h3>訪問履歴（最新）</h3>
+      <div id="sugLiveAccessHistory"><span class="muted">未取得</span></div>
+      <h3>通知設定</h3>
+      <div id="sugLiveAccessSettings"><span class="muted">未取得</span></div>
+      <div id="sugLiveAccessPush" class="muted" style="margin-top:8px"></div>
+    </div>
     <div class="card">
       <div class="row" style="align-items:center">
         <div><h2 style="margin-bottom:3px">管理者ダッシュボード</h2><div class="muted">会員の記録・回復・コーチプラン・フォロー対応を横断管理</div></div>
@@ -8397,6 +8415,134 @@ if ("serviceWorker" in navigator) {
 })();
 
 initCloud();
+</script>
+
+<script>
+/* S.u.G LIVE ACCESS card (adminBoard). Read/settings only; never sends notifications.
+   Uses the existing BODY session token as Bearer; auth flow itself is untouched.
+   Lazy: fetches only when the card first becomes visible or on manual refresh.
+   Failures stay inside this card and never block the admin screen. */
+(function(){
+"use strict";
+// Single configuration point. The LIVE ACCESS API lives on the official HP origin
+// (branch chatgpt/live-access, not yet merged/deployed to production). Until that
+// deployment exists, requests fail and the reason is shown inside the card.
+// Set to "" to disable with an in-card explanation.
+const SUG_LIVE_ACCESS_API_BASE="https://sugosaka.com";
+const labels={visit:"新規訪問",analysis_start:"人体分析開始",business_view:"法人事業閲覧",member_login:"会員ログイン",wish_created:"予約希望登録",wish_changed:"予約希望変更",wish_cancelled:"予約希望取消",member_consultation:"会員相談",inquiry:"問い合わせ"};
+const screens={home:"TOP",about:"理解",interview:"対話",apps:"アプリ",platform:"基盤",business:"事業",guide:"予約・アクセス"};
+const timeFmt=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false});
+const $=id=>document.getElementById(id);
+let busy=false,loaded=false;
+function setStatus(text){const el=$("sugLiveAccessStatus");if(el)el.textContent=text;}
+function token(){
+  try{return (typeof accessToken==="string"&&accessToken)?accessToken:null;}catch{return null;}
+}
+async function request(path,body){
+  const t=token();
+  if(!t)throw new Error("login_required");
+  const r=await fetch(SUG_LIVE_ACCESS_API_BASE+path,{
+    method:body?"POST":"GET",
+    headers:{Authorization:"Bearer "+t,...(body?{"Content-Type":"application/json"}:{})},
+    ...(body?{body:JSON.stringify(body)}:{}),
+    credentials:"omit",cache:"no-store",redirect:"error",
+    signal:(typeof AbortSignal!=="undefined"&&AbortSignal.timeout)?AbortSignal.timeout(8000):undefined
+  });
+  if(!r.ok){const e=new Error("http_"+r.status);e.status=r.status;throw e;}
+  return r.json();
+}
+function reason(e){
+  if(e&&e.message==="login_required")return "管理者ログインが必要です（BODYへログイン後に「更新」）。";
+  if(e&&e.status===401)return "認証トークンが無効です（401）。BODYへ再ログイン後に「更新」してください。";
+  if(e&&e.status===403)return "管理者として許可されていません（403）。";
+  if(e&&e.status===404)return "LIVE ACCESS APIが未デプロイです（404）。HP側ブランチの本番反映後に有効になります。";
+  if(e&&e.status===503)return "LIVE ACCESSサーバー未設定・利用不可です（503）。";
+  if(e&&e.status)return "LIVE ACCESS応答エラー（"+e.status+"）。";
+  return "LIVE ACCESSへ接続できません（ネットワーク／CORS）。";
+}
+function renderVisitors(data){
+  if(!data||!Array.isArray(data.events)||!Number.isFinite(Date.parse(data.asOf)))throw new Error("invalid");
+  const now=Date.parse(data.asOf),sessions=new Map();
+  for(const e of data.events){
+    if(!e||typeof e.session_id!=="string"||!Number.isFinite(Date.parse(e.created_at)))continue;
+    let arr=sessions.get(e.session_id);if(!arr)sessions.set(e.session_id,arr=[]);arr.push(e);
+  }
+  const ordered=[...sessions.values()]
+    .map(arr=>arr.sort((a,b)=>Date.parse(b.created_at)-Date.parse(a.created_at)))
+    .sort((a,b)=>Date.parse(b[0].created_at)-Date.parse(a[0].created_at));
+  $("sugLiveAccessActive").textContent=String(ordered.filter(arr=>now-Date.parse(arr[0].created_at)<=120000).length);
+  $("sugLiveAccessSessions").textContent=String(ordered.length)+(data.partial?"+":"");
+  $("sugLiveAccessEvents").textContent=String(data.events.length)+(data.partial?"+":"");
+  const notifications=Array.isArray(data.notifications)?data.notifications:[];
+  $("sugLiveAccessNotifications").textContent=String(notifications.length)+(data.notificationsPartial?"+":"");
+  const box=$("sugLiveAccessHistory");box.replaceChildren();
+  if(!ordered.length){const s=document.createElement("span");s.className="muted";s.textContent="直近24時間の訪問記録はありません。";box.append(s);return;}
+  for(const arr of ordered.slice(0,20)){
+    const latest=arr[0],item=document.createElement("div");item.className="item";
+    const head=document.createElement("strong");
+    head.textContent=(now-Date.parse(latest.created_at)<=120000?"閲覧中（推定）":"最終記録")+" / "+(screens[latest.screen]||"不明")+" / "+timeFmt.format(new Date(latest.created_at));
+    const meta=document.createElement("div");meta.className="muted";
+    meta.textContent="地域 "+(latest.region||"不明")+" / "+(latest.device==="touch"?"タッチ端末":"その他")+" / 履歴 "+arr.slice().reverse().map(e=>screens[e.screen]||"不明").join(" → ");
+    item.append(head,meta);box.append(item);
+  }
+  if(ordered.length>20){const s=document.createElement("div");s.className="muted";s.textContent="ほか "+(ordered.length-20)+" セッション（最新20件のみ表示）";box.append(s);}
+}
+function renderSettings(rows){
+  if(!Array.isArray(rows))throw new Error("invalid settings");
+  const box=$("sugLiveAccessSettings");box.replaceChildren();
+  const valid=rows.filter(r=>r&&Object.prototype.hasOwnProperty.call(labels,r.kind)&&typeof r.enabled==="boolean");
+  if(!valid.length){const s=document.createElement("span");s.className="muted";s.textContent="通知設定を取得できませんでした。";box.append(s);return;}
+  for(const row of valid){
+    const line=document.createElement("label");
+    line.style.cssText="display:flex;justify-content:space-between;align-items:center;gap:10px;padding:8px 2px;border-bottom:1px solid #29292f;font-size:12px;color:#eee";
+    const name=document.createElement("span");name.textContent=labels[row.kind];
+    const input=document.createElement("input");input.type="checkbox";input.checked=row.enabled;
+    input.setAttribute("aria-label",labels[row.kind]+"通知");
+    input.style.cssText="width:22px;height:22px;flex:none";
+    input.addEventListener("change",async()=>{
+      if(busy){input.checked=row.enabled;return;}
+      const desired=input.checked;busy=true;input.disabled=true;setStatus("通知設定を保存中…");
+      try{
+        const data=await request("/api/live-access/settings",{kind:row.kind,enabled:desired});
+        const updated=Array.isArray(data.settings)?data.settings.find(x=>x&&x.kind===row.kind):null;
+        if(!updated||updated.enabled!==desired)throw new Error("unconfirmed");
+        row.enabled=desired;setStatus("通知設定を保存しました（"+labels[row.kind]+" "+(desired?"ON":"OFF")+"）。");
+      }catch(e){input.checked=row.enabled;setStatus("通知設定の保存結果が未確認です。"+reason(e));}
+      finally{busy=false;input.disabled=false;}
+    });
+    line.append(name,input);box.append(line);
+  }
+}
+async function load(){
+  if(busy)return;
+  if(!SUG_LIVE_ACCESS_API_BASE){setStatus("LIVE ACCESS APIの接続先が未設定のため表示できません（定数 SUG_LIVE_ACCESS_API_BASE）。");return;}
+  busy=true;const btn=$("sugLiveAccessRefresh");if(btn)btn.disabled=true;
+  setStatus("取得中…");
+  try{
+    const data=await request("/api/live-access/admin");
+    renderVisitors(data);loaded=true;
+    setStatus("接続済み（直近24時間・最終取得 "+timeFmt.format(new Date())+"）"+(data.partial?" ※上限到達のため一部のみ":""));
+  }catch(e){setStatus(reason(e));busy=false;if(btn)btn.disabled=false;return;}
+  try{const s=await request("/api/live-access/settings");renderSettings(s.settings);}
+  catch(e){const box=$("sugLiveAccessSettings");box.replaceChildren();const sp=document.createElement("span");sp.className="muted";sp.textContent="通知設定を取得できません。"+reason(e);box.append(sp);}
+  try{
+    const p=await request("/api/live-access/push");
+    $("sugLiveAccessPush").textContent="プッシュ通知の登録状態："+(p&&p.registered?"登録済み":"未登録")+"（登録・解除は公式HP側LIVE ACCESS画面で行います）";
+  }catch(e){$("sugLiveAccessPush").textContent="プッシュ通知の登録状態を取得できません。"+reason(e);}
+  busy=false;if(btn)btn.disabled=false;
+}
+function init(){
+  const card=$("sugLiveAccessCard");if(!card)return;
+  const btn=$("sugLiveAccessRefresh");if(btn)btn.addEventListener("click",load);
+  if("IntersectionObserver" in window){
+    const io=new IntersectionObserver(entries=>{
+      if(entries.some(en=>en.isIntersecting)&&!loaded){io.disconnect();load();}
+    },{threshold:0.05});
+    io.observe(card);
+  }
+}
+if(document.readyState==="loading")document.addEventListener("DOMContentLoaded",init);else init();
+})();
 </script>
 
 <script type="module">
