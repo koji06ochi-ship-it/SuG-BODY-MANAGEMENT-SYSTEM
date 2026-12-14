@@ -473,7 +473,8 @@ button.primary{box-shadow:0 5px 18px rgba(184,140,50,.10)}
 
 /* V26.5.27 SIMPLE HOME: one starting point, optional advanced tools */
 .tabs.sugSimpleNav{grid-template-columns:repeat(5,minmax(0,1fr));gap:6px}
-.tabs.sugSimpleNav:not(.sug-nav-expanded)>.tab:not([data-tab="dash"]):not([data-tab="training"]):not([data-tab="meal"]):not([data-tab="photos"]){display:none!important}
+.tabs.sugSimpleNav:not(.sug-nav-expanded)>.tab:not([data-tab="adminBoard"]):not([data-tab="dash"]):not([data-tab="training"]):not([data-tab="meal"]):not([data-tab="photos"]){display:none!important}
+.tabs.sugSimpleNav>.tab[data-tab="adminBoard"]{order:0}
 .tabs.sugSimpleNav>.tab{order:10;min-height:43px}
 .tabs.sugSimpleNav>.tab[data-tab="dash"]{order:1}
 .tabs.sugSimpleNav>.tab[data-tab="training"]{order:2}
@@ -774,7 +775,7 @@ window.SUG_WALK_ROUTE_URL = "https://sug-private-engine.vercel.app/api/v1/walkin
     <div id="sugLiveAccessCard" class="card">
       <div class="row" style="align-items:center">
         <div><h2 style="margin-bottom:3px">LIVE ACCESS（HP訪問）</h2><div class="muted">公式HPの訪問状況と通知設定。管理タブを開いた時にだけ取得します。</div></div>
-        <button id="sugLiveAccessRefresh" class="secondary" type="button">更新</button>
+        <div style="display:flex;gap:6px;flex-wrap:wrap"><button id="sugLiveAccessAuto" class="secondary" type="button" aria-pressed="true">自動更新: ON</button><button id="sugLiveAccessRefresh" class="secondary" type="button">更新</button></div>
       </div>
       <div id="sugLiveAccessStatus" class="muted" style="margin-top:8px">未取得（管理タブ表示時に取得）</div>
       <div class="adminBoardGrid" style="margin-top:10px">
@@ -8433,7 +8434,20 @@ const labels={visit:"新規訪問",analysis_start:"人体分析開始",business_
 const screens={home:"TOP",about:"理解",interview:"対話",apps:"アプリ",platform:"基盤",business:"事業",guide:"予約・アクセス"};
 const timeFmt=new Intl.DateTimeFormat("ja-JP",{timeZone:"Asia/Tokyo",month:"numeric",day:"numeric",hour:"2-digit",minute:"2-digit",hour12:false});
 const $=id=>document.getElementById(id);
-let busy=false,loaded=false;
+let busy=false,loaded=false,autoOn=true,autoTimer=null,settingsLoaded=false;
+const AUTO_MS=15000;
+function stopAuto(){if(autoTimer){clearInterval(autoTimer);autoTimer=null;}}
+function startAuto(){
+  stopAuto();
+  if(!autoOn)return;
+  autoTimer=setInterval(()=>{
+    const card=$("sugLiveAccessCard");
+    if(!card||document.visibilityState!=="visible"||busy)return;
+    const panel=card.closest(".panel");
+    if(panel&&!panel.classList.contains("active"))return;
+    load({silent:true});
+  },AUTO_MS);
+}
 function setStatus(text){const el=$("sugLiveAccessStatus");if(el)el.textContent=text;}
 function token(){
   try{return (typeof accessToken==="string"&&accessToken)?accessToken:null;}catch{return null;}
@@ -8513,30 +8527,51 @@ function renderSettings(rows){
     line.append(name,input);box.append(line);
   }
 }
-async function load(){
+async function load(opts){
+  const silent=!!(opts&&opts.silent);
   if(busy)return;
   if(!SUG_LIVE_ACCESS_API_BASE){setStatus("LIVE ACCESS APIの接続先が未設定のため表示できません（定数 SUG_LIVE_ACCESS_API_BASE）。");return;}
   busy=true;const btn=$("sugLiveAccessRefresh");if(btn)btn.disabled=true;
-  setStatus("取得中…");
+  if(!silent)setStatus("取得中…");
   try{
     const data=await request("/api/live-access/admin");
     renderVisitors(data);loaded=true;
     setStatus("接続済み（直近24時間・最終取得 "+timeFmt.format(new Date())+"）"+(data.partial?" ※上限到達のため一部のみ":""));
-  }catch(e){setStatus(reason(e));busy=false;if(btn)btn.disabled=false;return;}
-  try{const s=await request("/api/live-access/settings");renderSettings(s.settings);}
-  catch(e){const box=$("sugLiveAccessSettings");box.replaceChildren();const sp=document.createElement("span");sp.className="muted";sp.textContent="通知設定を取得できません。"+reason(e);box.append(sp);}
-  try{
-    const p=await request("/api/live-access/push");
-    $("sugLiveAccessPush").textContent="プッシュ通知の登録状態："+(p&&p.registered?"登録済み":"未登録")+"（登録・解除は公式HP側LIVE ACCESS画面で行います）";
-  }catch(e){$("sugLiveAccessPush").textContent="プッシュ通知の登録状態を取得できません。"+reason(e);}
+  }catch(e){if(!silent)setStatus(reason(e));busy=false;if(btn)btn.disabled=false;return;}
+  if(!silent||!settingsLoaded){
+    try{const s=await request("/api/live-access/settings");renderSettings(s.settings);settingsLoaded=true;}
+    catch(e){if(!silent){const box=$("sugLiveAccessSettings");box.replaceChildren();const sp=document.createElement("span");sp.className="muted";sp.textContent="通知設定を取得できません。"+reason(e);box.append(sp);}}
+    try{
+      const p=await request("/api/live-access/push");
+      const pushBox=$("sugLiveAccessPush");
+      if(pushBox){
+        pushBox.replaceChildren();
+        pushBox.append(document.createTextNode("プッシュ通知の登録状態："+(p&&p.registered?"登録済み":"未登録")+"（"));
+        const a=document.createElement("a");a.href=SUG_LIVE_ACCESS_API_BASE+"/live-access/";a.target="_blank";a.rel="noopener noreferrer";a.textContent="iPhone通知登録画面を開く";a.style.color="#ff89c6";
+        pushBox.append(a,document.createTextNode("）"));
+      }
+    }catch(e){if(!silent)$("sugLiveAccessPush").textContent="プッシュ通知の登録状態を取得できません。"+reason(e);}
+  }
+  startAuto();
   busy=false;if(btn)btn.disabled=false;
 }
 function init(){
   const card=$("sugLiveAccessCard");if(!card)return;
-  const btn=$("sugLiveAccessRefresh");if(btn)btn.addEventListener("click",load);
+  const btn=$("sugLiveAccessRefresh");if(btn)btn.addEventListener("click",()=>load({silent:false}));
+  const autoBtn=$("sugLiveAccessAuto");
+  if(autoBtn){
+    autoBtn.addEventListener("click",()=>{
+      autoOn=!autoOn;
+      autoBtn.setAttribute("aria-pressed",String(autoOn));
+      autoBtn.textContent=autoOn?"自動更新: ON":"自動更新: OFF";
+      if(autoOn)startAuto();else stopAuto();
+    });
+  }
+  document.addEventListener("visibilitychange",()=>{if(document.visibilityState==="visible"&&loaded&&autoOn)load({silent:true});});
+  window.addEventListener("pagehide",stopAuto);
   if("IntersectionObserver" in window){
     const io=new IntersectionObserver(entries=>{
-      if(entries.some(en=>en.isIntersecting)&&!loaded){io.disconnect();load();}
+      if(entries.some(en=>en.isIntersecting)&&!loaded){io.disconnect();load({silent:false});}
     },{threshold:0.05});
     io.observe(card);
   }
