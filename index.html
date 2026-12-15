@@ -8474,6 +8474,15 @@ function reason(e){
   if(e&&e.status)return "LIVE ACCESS応答エラー（"+e.status+"）。";
   return "LIVE ACCESSへ接続できません（ネットワーク／CORS）。";
 }
+const JP_PREFS={"JP-01":"北海道","JP-02":"青森県","JP-03":"岩手県","JP-04":"宮城県","JP-05":"秋田県","JP-06":"山形県","JP-07":"福島県","JP-08":"茨城県","JP-09":"栃木県","JP-10":"群馬県","JP-11":"埼玉県","JP-12":"千葉県","JP-13":"東京都","JP-14":"神奈川県","JP-15":"新潟県","JP-16":"富山県","JP-17":"石川県","JP-18":"福井県","JP-19":"山梨県","JP-20":"長野県","JP-21":"岐阜県","JP-22":"静岡県","JP-23":"愛知県","JP-24":"三重県","JP-25":"滋賀県","JP-26":"京都府","JP-27":"大阪府","JP-28":"兵庫県","JP-29":"奈良県","JP-30":"和歌山県","JP-31":"鳥取県","JP-32":"島根県","JP-33":"岡山県","JP-34":"広島県","JP-35":"山口県","JP-36":"徳島県","JP-37":"香川県","JP-38":"愛媛県","JP-39":"高知県","JP-40":"福岡県","JP-41":"佐賀県","JP-42":"長崎県","JP-43":"熊本県","JP-44":"大分県","JP-45":"宮崎県","JP-46":"鹿児島県","JP-47":"沖縄県"};
+const JP_CITIES={osaka:"大阪市",sakai:"堺市",toyonaka:"豊中市",suita:"吹田市",takatsuki:"高槻市",ibaraki:"茨木市",hirakata:"枚方市",higashiosaka:"東大阪市","higashi-osaka":"東大阪市","higashi osaka":"東大阪市",yao:"八尾市",moriguchi:"守口市",kadoma:"門真市",neyagawa:"寝屋川市",ikeda:"池田市",minoh:"箕面市",mino:"箕面市",settsu:"摂津市",daito:"大東市",kishiwada:"岸和田市",izumi:"和泉市",matsubara:"松原市",habikino:"羽曳野市",tondabayashi:"富田林市",kobe:"神戸市",nishinomiya:"西宮市",amagasaki:"尼崎市",ashiya:"芦屋市",itami:"伊丹市",takarazuka:"宝塚市",akashi:"明石市",himeji:"姫路市",kyoto:"京都市",uji:"宇治市",nara:"奈良市",ikoma:"生駒市",kashihara:"橿原市",wakayama:"和歌山市",otsu:"大津市",tokyo:"東京23区",shinjuku:"新宿区",shibuya:"渋谷区",minato:"港区",chiyoda:"千代田区",chuo:"中央区",setagaya:"世田谷区",yokohama:"横浜市",kawasaki:"川崎市",saitama:"さいたま市",chiba:"千葉市",nagoya:"名古屋市",fukuoka:"福岡市",sapporo:"札幌市",sendai:"仙台市",hiroshima:"広島市"};
+function formatPlace(regionCode,cityName){
+ const pref=JP_PREFS[regionCode]||regionCode||"";
+ const rawCity=typeof cityName==="string"?cityName.trim():"";
+ const cityJa=rawCity?(JP_CITIES[rawCity.toLowerCase()]||rawCity):"";
+ if(pref&&cityJa)return pref+" "+cityJa;
+ return pref||cityJa||"不明";
+}
 function renderVisitors(data){
   if(!data||!Array.isArray(data.events)||!Number.isFinite(Date.parse(data.asOf)))throw new Error("invalid");
   const now=Date.parse(data.asOf),sessions=new Map();
@@ -8496,7 +8505,7 @@ function renderVisitors(data){
     const head=document.createElement("strong");
     head.textContent=(now-Date.parse(latest.created_at)<=120000?"閲覧中（推定）":"最終記録")+" / "+(screens[latest.screen]||"不明")+" / "+timeFmt.format(new Date(latest.created_at));
     const meta=document.createElement("div");meta.className="muted";
-    meta.textContent="地域 "+(latest.region||"不明")+" / "+(latest.device==="touch"?"タッチ端末":"その他")+" / 履歴 "+arr.slice().reverse().map(e=>screens[e.screen]||"不明").join(" → ");
+    meta.textContent="地域 "+formatPlace(latest.region,latest.city)+" / "+(latest.device==="touch"?"タッチ端末":"その他")+" / 履歴 "+arr.slice().reverse().map(e=>screens[e.screen]||"不明").join(" → ");
     item.append(head,meta);box.append(item);
   }
   if(ordered.length>20){const s=document.createElement("div");s.className="muted";s.textContent="ほか "+(ordered.length-20)+" セッション（最新20件のみ表示）";box.append(s);}
