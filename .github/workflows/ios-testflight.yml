@@ -11,9 +11,7 @@ on:
       - 'ios/ci/**'
       - 'ios/project.yml'
       - 'ios/SuGMember/**'
-  schedule:
-    - cron: '17 * * * *'
-
+  
 permissions:
   contents: write
 
